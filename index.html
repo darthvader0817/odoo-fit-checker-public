@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Odoo Fit Checker</title>
+<style>
+  :root { --ink:#1f2933; --muted:#667085; --line:#e4e7ec; --bg:#f7f8fa; --brand:#714b67; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:1.4rem; margin:8px 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .msg { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0; overflow-wrap:anywhere; }
+  .msg.me { background:#f1ebf0; border-color:#e3d6e0; }
+  .msg p { margin:.4em 0; } .msg ul,.msg ol { margin:.4em 0; padding-left:1.3em; }
+  textarea { width:100%; min-height:120px; font:inherit; padding:12px; border:1px solid var(--line); border-radius:12px; resize:vertical; }
+  button.cta { margin-top:12px; }
+  button { font:inherit; font-weight:600; width:100%; margin-top:10px; padding:13px; border:0; border-radius:12px; background:var(--brand); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.55; cursor:default; }
+  .link { background:none; color:var(--muted); font-weight:400; text-decoration:underline; margin-top:6px; padding:8px; }
+  .cal { display:block; width:100%; height:700px; border:0; margin-top:12px; }
+  .booked { margin-top:12px; padding:13px; border-radius:12px; border:1px solid var(--line); background:#ecfdf3; color:#05603a; font-weight:600; text-align:center; }
+  .fallback { display:block; text-align:center; color:var(--muted); font-size:.85rem; margin-top:6px; }
+  button:focus-visible { outline:3px solid #b98aae; outline-offset:2px; }
+  .err { color:#b42318; margin:8px 0; }
+  .note { color:var(--muted); font-size:.85rem; margin-top:24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Odoo Fit Checker</h1>
+  <p class="sub">Describe how your business runs. Answer a few questions. Get the Odoo modules you need, a rough scope and a timeline.</p>
+
+  <div id="chat"></div>
+  <div id="err" class="err" role="alert"></div>
+
+  <form id="form">
+    <textarea id="input" maxlength="3000" required
+      placeholder="Example: We run a furniture workshop with 15 staff in Bahrain. We take orders by WhatsApp, track stock in Excel and invoice by hand."></textarea>
+    <button id="send" type="submit">Continue</button>
+  </form>
+  <button id="reset" class="link" type="button" hidden>Start over</button>
+
+  <p class="note">Your text is sent to an AI service to prepare your report. Please don't include passwords or personal data. Scope and timeline are rough estimates.</p>
+</main>
+
+<script>
+const chat = document.getElementById('chat'), form = document.getElementById('form'),
+  input = document.getElementById('input'), send = document.getElementById('send'),
+  err = document.getElementById('err'), reset = document.getElementById('reset');
+let messages = [];
+// Calendly event that the "Book a call" button shows inside this page.
+const BOOKING_URL = 'https://calendly.com/your-name/your-event';
+const CTA_TEXT = 'Book a call with us';
+// The button belongs under the finished report only, not under questions or other replies.
+const isReport = t => /modules you need now/i.test(t);
+
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function inline(s){ return esc(s).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\*(.+?)\*/g,'<em>$1</em>'); }
+function render(text){
+  const out=[]; let list=null;
+  const close=()=>{ if(list){ out.push('</'+list+'>'); list=null; } };
+  for (const line of text.split('\n')) {
+    const ul=line.match(/^\s*[-*•]\s+(.*)/), ol=line.match(/^\s*\d+[.)]\s+(.*)/);
+    if (ul||ol) { const t=ul?'ul':'ol'; if(list!==t){ close(); out.push('<'+t+'>'); list=t; } out.push('<li>'+inline((ul||ol)[1])+'</li>'); }
+    else { close(); if(line.trim()) out.push('<p>'+inline(line)+'</p>'); }
+  }
+  close(); return out.join('');
+}
+// After a booking, the button is replaced for this long in the same browser.
+const BOOKED_KEY = 'fitCheckerBookedAt', BOOKED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+let booked = false;
+try { booked = Date.now() - Number(localStorage.getItem(BOOKED_KEY) || 0) < BOOKED_FOR_MS; } catch {}
+
+function bookedNote(){
+  const n=document.createElement('div'); n.className='booked'; n.setAttribute('role','status');
+  n.textContent='Your call is booked. Check your email.'; return n;
+}
+function bookingBox(){
+  const box=document.createElement('div'); box.className='booking';
+  if(booked){ box.appendChild(bookedNote()); return box; }
+  const b=document.createElement('button'); b.type='button'; b.className='cta'; b.textContent=CTA_TEXT;
+  b.addEventListener('click',()=>{
+    const f=document.createElement('iframe'); f.className='cal'; f.title='Choose a time for your call';
+    f.src=BOOKING_URL+'?embed_type=Inline&embed_domain='+encodeURIComponent(location.host);
+    const a=document.createElement('a'); a.className='fallback'; a.href=BOOKING_URL; a.target='_blank'; a.rel='noopener noreferrer';
+    a.textContent="Calendar not showing? Open it in a new tab";
+    box.replaceChildren(f,a);
+  });
+  box.appendChild(b); return box;
+}
+// Calendly tells the page when a booking is complete.
+window.addEventListener('message', e => {
+  if(e.origin!=='https://calendly.com' || !e.data || e.data.event!=='calendly.event_scheduled') return;
+  booked=true;
+  try { localStorage.setItem(BOOKED_KEY, String(Date.now())); } catch {}
+  // Close the calendar too: it goes back to the day picker and would allow a second booking.
+  for (const box of document.querySelectorAll('.booking')) box.replaceChildren(bookedNote());
+});
+
+function add(role, text){
+  const d=document.createElement('div'); d.className='msg '+(role==='user'?'me':'');
+  if(role==='user') d.textContent=text;
+  else {
+    const report=isReport(text);
+    // Drop the closing line from the text, because the button says it.
+    d.innerHTML=render(report ? text.replace(/\n[*_\s]*book a call with us[*_.!\s]*(?=\n|$)/i,'') : text);
+    if(report) d.appendChild(bookingBox());
+  }
+  chat.appendChild(d); d.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = input.value.trim(); if(!text) return;
+  err.textContent=''; messages.push({role:'user',content:text}); add('user',text);
+  input.value=''; send.disabled=true; send.textContent='Working…';
+  try {
+    const r = await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages})});
+    const data = await r.json();
+    if(!r.ok) throw new Error(data.error||'Something went wrong.');
+    messages.push({role:'assistant',content:data.reply}); add('assistant',data.reply);
+    reset.hidden=false;
+    input.placeholder = messages.length===2 ? 'Type your answers here…' : 'Add more detail or start over.';
+    if(messages.length>=7){ form.hidden=true; }
+  } catch(ex){
+    messages.pop(); err.textContent=ex.message; input.value=text;
+    chat.lastElementChild && chat.lastElementChild.remove();
+  } finally { send.disabled=false; send.textContent = messages.length? 'Send' : 'Continue'; }
+});
+reset.addEventListener('click',()=>{ messages=[]; chat.innerHTML=''; err.textContent=''; form.hidden=false; reset.hidden=true; input.value=''; send.textContent='Continue'; input.placeholder='Example: We run a furniture workshop…'; });
+</script>
+<!-- Vercel Web Analytics: counts visits, without cookies. -->
+<script defer src="/_vercel/insights/script.js"></script>
+</body>
+</html>
